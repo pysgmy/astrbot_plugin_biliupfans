@@ -4,7 +4,7 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
 
-PLUGIN_NAME = "astrbot_plugin_upfans_dashboard"
+PLUGIN_NAME = "astrbot_plugin_biliupfans"
 PRIVATE_HEADERS = {"Cache-Control": "no-store"}
 
 
