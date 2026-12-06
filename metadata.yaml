@@ -1,0 +1,14 @@
+name: astrbot_plugin_biliupfans
+display_name: UP 主粉丝监测
+desc: 追踪 B 站 UP 主粉丝数，为 QQ 官方机器人提供变动推送和 WebUI 管理页。
+version: v1.0.1
+author: 一位史蒂夫
+repo: https://github.com/pysgmy/astrbot_plugin_biliupfans
+astrbot_version: ">=4.26.0"
+support_platforms:
+  - qq_official
+  - qq_official_webhook
+pages:
+  - name: fans
+    title: 粉丝监测
+    description: 管理 QQ 推送订阅并查看 B 站粉丝数历史

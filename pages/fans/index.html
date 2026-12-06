@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UP 主粉丝监测</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main class="workspace" id="main-content">
+    <header class="page-heading">
+      <div>
+        <p class="service"><span class="service-mark" aria-hidden="true"></span> 哔哩哔哩</p>
+        <h1>UP 主粉丝监测</h1>
+      </div>
+      <div class="actions">
+        <button id="refresh" type="button">刷新页面数据</button>
+        <button type="button" class="primary" id="add" disabled><span aria-hidden="true">＋</span> 添加订阅</button>
+      </div>
+    </header>
+
+    <p class="message" id="page-message" role="status" hidden></p>
+
+    <div class="overview">
+      <section class="panel trend" aria-labelledby="trend-title">
+        <div class="panel-heading trend-heading">
+          <h2 id="trend-title">粉丝趋势</h2>
+          <label class="trend-picker">
+            <span class="sr-only">选择 UP 主</span>
+            <select id="creator" disabled><option>暂无 UP 主</option></select>
+          </label>
+        </div>
+        <dl class="metrics">
+          <div>
+            <dt>最近粉丝数</dt>
+            <dd id="latest-count">—</dd>
+          </div>
+          <div>
+            <dt>区间净变化</dt>
+            <dd id="range-change">—</dd>
+          </div>
+        </dl>
+        <div class="chart-heading">
+          <div class="series-label"><span class="series-dot" aria-hidden="true"></span> 粉丝数</div>
+          <div class="ranges" id="ranges" role="group" aria-label="时间范围">
+            <button type="button" data-hours="24" aria-pressed="false" disabled>24 小时</button>
+            <button type="button" data-hours="168" aria-pressed="true" disabled>7 天</button>
+            <button type="button" data-hours="720" aria-pressed="false" disabled>30 天</button>
+            <button type="button" data-hours="2160" aria-pressed="false" disabled>90 天</button>
+          </div>
+        </div>
+        <div id="plot" class="plot">
+          <canvas id="chart" tabindex="0" aria-label="粉丝走势，按左右方向键查看采样点" aria-describedby="chart-summary" hidden></canvas>
+          <div id="chart-tooltip" class="chart-tooltip" aria-hidden="true" hidden><time></time><strong></strong></div>
+          <p id="chart-placeholder" class="chart-placeholder">正在加载粉丝数据…</p>
+        </div>
+        <footer class="chart-footer">
+          <span id="chart-summary" aria-live="polite">等待数据</span>
+          <span>北京时间</span>
+        </footer>
+      </section>
+
+      <aside class="panel monitoring" aria-labelledby="monitor-title">
+        <div class="panel-heading">
+          <h2 id="monitor-title">监测状态</h2>
+          <span id="scheduler" class="badge" data-tone="muted">连接中</span>
+        </div>
+        <dl class="monitor-stats">
+          <div><dt>启用的订阅</dt><dd id="active-count">—</dd></div>
+          <div><dt>待推送</dt><dd id="pending-count">—</dd></div>
+          <div><dt>最近采样</dt><dd id="last-sample">—</dd></div>
+          <div><dt>下次采样</dt><dd id="next-sample">—</dd></div>
+        </dl>
+        <div class="monitor-action">
+          <button type="button" id="poll" disabled>立即采样</button>
+          <p>采样结果写入当前 UP 主的趋势图。</p>
+        </div>
+        <p class="message" id="sampling-message" role="status" hidden></p>
+        <p class="message" id="poll-message" role="status" hidden></p>
+      </aside>
+    </div>
+
+    <section class="panel manage" aria-labelledby="subscriptions-title">
+      <div class="panel-heading manage-heading">
+        <div>
+          <h2 id="subscriptions-title">订阅管理 <span class="tab-count" id="subscription-count">—</span></h2>
+          <p>同一个 UP 主可以推送到多个 QQ 会话。</p>
+        </div>
+      </div>
+      <div class="table-wrap" id="subscription-wrap" hidden>
+        <table>
+          <thead><tr><th scope="col">UP 主</th><th scope="col">推送会话</th><th scope="col">采样间隔</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <tbody id="subscriptions"></tbody>
+        </table>
+      </div>
+      <div class="empty-subscriptions" id="empty-subscriptions">正在加载订阅…</div>
+    </section>
+  </main>
+
+  <dialog id="editor" aria-labelledby="edit-title">
+    <form id="edit-form">
+      <div class="dialog-heading">
+        <h2 id="edit-title">添加订阅</h2>
+        <button type="button" class="icon-button" aria-label="关闭" data-close="editor">×</button>
+      </div>
+      <div class="form-fields">
+        <label>UP 主 UID
+          <input id="uid" name="uid" inputmode="numeric" pattern="[0-9]{1,19}" maxlength="19" placeholder="输入 B 站数字 UID" required autofocus>
+        </label>
+        <label>显示备注 <span class="optional">可选</span>
+          <input id="label" name="label" maxlength="60" placeholder="用于在管理页识别 UP 主">
+        </label>
+        <label>推送会话
+          <select id="destinations" name="destination" aria-describedby="destination-hint" required></select>
+        </label>
+        <p id="destination-hint" class="field-note">在目标 QQ 群（@机器人）或私聊发送 <code>/fanwatch here</code>，返回页面刷新即可选择该会话。</p>
+        <label>采样间隔（分钟）
+          <input id="interval" name="interval_minutes" type="number" min="1" max="10080" step="1" value="60" required>
+        </label>
+        <label class="checkbox"><input id="notify" name="notify_unchanged" type="checkbox"> 粉丝数未变化时也推送</label>
+        <label class="checkbox"><input id="enabled" name="enabled" type="checkbox" checked> 启用此订阅</label>
+      </div>
+      <p class="message" id="edit-message" role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button type="button" data-close="editor">取消</button>
+        <button type="submit" class="primary" id="save">保存订阅</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form id="confirm-form">
+      <div class="dialog-heading">
+        <h2 id="confirm-title"></h2>
+        <button type="button" class="icon-button" aria-label="关闭" data-close="confirm">×</button>
+      </div>
+      <p id="confirm-text"></p>
+      <p class="message" id="confirm-message" role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button type="button" data-close="confirm" autofocus>取消</button>
+        <button type="submit" class="primary" id="confirm-action">确认</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "default_interval_minutes": {
+    "type": "int",
+    "description": "聊天指令新增订阅的默认采集间隔（分钟）",
+    "hint": "有效范围为 1 至 10080。每条订阅可在粉丝监测页面单独修改。",
+    "default": 60
+  },
+  "history_days": {
+    "type": "int",
+    "description": "粉丝数历史保留天数",
+    "hint": "有效范围为 30 至 365。缩短后超期的采样点将定期清理。",
+    "default": 90
+  }
+}
