@@ -193,7 +193,7 @@ class Monitor:
 
     async def _poll_step(self):
         now = int(time())
-        if now >= self.next_prune:
+        if self.history_days > 0 and now >= self.next_prune:
             self.store.prune(now - self.history_days * 86400)
             self.next_prune = now + 86400
         remaining = self.blocked_until - monotonic()

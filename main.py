@@ -18,7 +18,7 @@ from .storage import Store
 OLD_CONFIG = "astrbot_plugin_upfanswatcher_config.json"
 
 
-@register(PLUGIN_NAME, "UP Fans Dashboard", "追踪 B 站粉丝数并推送至 QQ 官方机器人", "1.0.1")
+@register(PLUGIN_NAME, "UP Fans Dashboard", "追踪 B 站粉丝数并推送至 QQ 官方机器人", "1.1.0")
 class UpFansDashboard(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -26,11 +26,14 @@ class UpFansDashboard(Star):
         self.service = None
         self.panel = None
 
-    def _setting(self, key, default, low, high):
+    def _setting(self, key, default, low, high, *, allow_zero=False):
         value = self.config.get(key, default)
-        if type(value) is int and low <= value <= high:
+        if type(value) is int and (low <= value <= high or (allow_zero and value == 0)):
             return value
-        logger.warning("粉丝监测配置 %s 须在 %s–%s，使用默认值 %s", key, low, high, default)
+        valid_range = f"{low}–{high}"
+        if allow_zero:
+            valid_range = f"0 或 {valid_range}"
+        logger.warning("粉丝监测配置 %s 须为 %s，使用默认值 %s", key, valid_range, default)
         return default
 
     async def initialize(self):
@@ -46,7 +49,7 @@ class UpFansDashboard(Star):
                 qq,
                 logger,
                 default_interval=self._setting("default_interval_minutes", 60, 1, MINUTES_MAX),
-                history_days=self._setting("history_days", 90, 30, 365),
+                history_days=self._setting("history_days", 90, 30, 365, allow_zero=True),
             )
             self.panel = register_panel(self.context, self.service)
             self.service.start()
