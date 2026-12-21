@@ -18,7 +18,7 @@ from .storage import Store
 OLD_CONFIG = "astrbot_plugin_upfanswatcher_config.json"
 
 
-@register(PLUGIN_NAME, "UP Fans Dashboard", "追踪 B 站粉丝数并推送至 QQ 官方机器人", "1.1.0")
+@register(PLUGIN_NAME, "UP Fans Dashboard", "追踪 B 站粉丝数并推送至 QQ 官方机器人", "1.2.0")
 class UpFansDashboard(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)

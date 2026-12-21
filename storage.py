@@ -219,14 +219,58 @@ class Store:
                 """, (at + delay, uid, at))
 
     def history(self, uid, since):
-        rows = self.db.execute("""
-            SELECT at, count FROM samples WHERE uid=? AND at>=? ORDER BY at, id
-        """, (uid, since)).fetchall()
+        if since is None:
+            rows = self.db.execute(
+                "SELECT at, count FROM samples WHERE uid=? ORDER BY at, id", (uid,)
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT at, count FROM samples WHERE uid=? AND at>=? ORDER BY at, id",
+                (uid, since),
+            ).fetchall()
         # Keep both time boundaries when limiting the number of chart points.
         if len(rows) > 1800:
             last = len(rows) - 1
             rows = [rows[index * last // 1799] for index in range(1800)]
         return [dict(row) for row in rows]
+
+    def export_samples(self, uid, since, until, after):
+        clauses, params = ["uid=?", "at<=?"], [uid, until]
+        if since is not None:
+            clauses.append("at>=?")
+            params.append(since)
+        if after is not None:
+            clauses.append("(at, id) > (?, ?)")
+            params.extend(after)
+        rows = self.db.execute(
+            "SELECT id, at, count FROM samples WHERE "
+            + " AND ".join(clauses) + " ORDER BY at, id LIMIT 5001",
+            params,
+        ).fetchall()
+        next_cursor = [rows[4999]["at"], str(rows[4999]["id"])] if len(rows) > 5000 else None
+        return {
+            "points": [[row["at"], row["count"]] for row in rows[:5000]],
+            "next_cursor": next_cursor,
+        }
+
+    def has_subscription(self, uid):
+        return self.db.execute(
+            "SELECT 1 FROM subscriptions WHERE uid=? LIMIT 1", (uid,)
+        ).fetchone() is not None
+
+    def import_samples(self, uid, records, cutoff=None):
+        imported = expired = 0
+        with self.db:
+            for at, count in records:
+                result = self.db.execute("""
+                    INSERT INTO samples(uid, at, count)
+                    SELECT ?, ?, ?
+                    WHERE NOT EXISTS (SELECT 1 FROM samples WHERE uid=? AND at=?)
+                """, (uid, at, count, uid, at))
+                imported += result.rowcount
+                if cutoff is not None and at < cutoff:
+                    expired += result.rowcount
+        return {"imported": imported, "skipped": len(records) - imported, "outside_retention": expired}
 
     def next_delivery(self):
         return self.db.execute("""

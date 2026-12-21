@@ -9,6 +9,9 @@ const longDateFormat = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
+const longTickFormat = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "numeric", day: "numeric",
+});
 const tickFormats = {
   hour: new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -27,6 +30,8 @@ const state = {
   selectedPoint: -1,
   historyRequest: 0,
   historyLoading: false,
+  exporting: false,
+  importing: false,
   historyError: "",
   refreshing: false,
   polling: false,
@@ -77,6 +82,12 @@ function updateControls() {
   byId("poll").disabled = !state.uid || state.polling || state.refreshing || state.status?.polling;
   byId("poll").textContent = state.polling || state.status?.polling ? "采样中…" : "立即采样";
   creator.disabled = !state.uid;
+  const exportButton = byId("export-csv");
+  exportButton.disabled = !state.uid || state.exporting;
+  exportButton.textContent = state.exporting ? "导出中…" : "导出 CSV";
+  const importButton = byId("import-csv");
+  importButton.disabled = !state.uid || state.importing;
+  importButton.textContent = state.importing ? "导入中…" : "导入 CSV";
   for (const range of ranges) {
     range.disabled = !state.uid;
     range.setAttribute("aria-pressed", Number(range.dataset.hours) === state.hours);
@@ -443,7 +454,8 @@ function drawChart() {
   const start = Math.min(end - state.hours * 3600, state.points[0].at);
   const x = (value) => left + (value - start) / (end - start) * (right - left);
   const amountTicks = width > 590 ? 5 : width > 350 ? 4 : 3;
-  const timeFormatter = state.hours === 24 ? tickFormats.hour : tickFormats.day;
+  const timeFormatter = state.hours === 24 ? tickFormats.hour
+    : end - start >= 180 * 86400 ? longTickFormat : tickFormats.day;
 
   ctx.textBaseline = "middle";
   ctx.textAlign = "right";
@@ -556,6 +568,81 @@ for (const dialog of [editor, confirm]) {
     if (dialog.dataset.busy === "true") event.preventDefault();
   });
 }
+async function exportCsv() {
+  if (!state.uid || state.exporting) return;
+  const { uid, hours } = state;
+  state.exporting = true;
+  updateControls();
+  message("page-message");
+  try {
+    const csv = ["\uFEFF北京时间,粉丝数\r\n"];
+    const params = { uid, hours };
+    let total = 0;
+    do {
+      const result = await bridge.apiGet("export-history", params);
+      const lines = result.points.map(([at, followers]) => {
+        const local = new Date((at + 8 * 3600) * 1000).toISOString();
+        return `${local.slice(0, 10)} ${local.slice(11, 19)},${followers}\r\n`;
+      });
+      csv.push(lines.join(""));
+      total += lines.length;
+      if (!result.next_cursor) break;
+      params.until = result.until;
+      [params.after_at, params.after_id] = result.next_cursor;
+    } while (true);
+    if (!total) {
+      message("page-message", "当前范围暂无可导出的采样。");
+      return;
+    }
+    const href = URL.createObjectURL(new Blob(csv, { type: "text/csv;charset=utf-8" }));
+    const link = element("a");
+    link.href = href;
+    link.download = `biliupfans-${uid}-${hours === 0 ? "all" : hours + "h"}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
+    message("page-message", `已生成 ${count(total)} 条采样的 CSV。`);
+  } catch (error) {
+    message("page-message", `导出失败。${getError(error)}`, "error");
+  } finally {
+    state.exporting = false;
+    updateControls();
+  }
+}
+
+const importFile = byId("import-file");
+let importUid;
+byId("import-csv").addEventListener("click", () => {
+  importUid = state.uid;
+  importFile.click();
+});
+importFile.addEventListener("change", async () => {
+  const file = importFile.files[0];
+  const uid = importUid;
+  importFile.value = "";
+  if (!uid || !file || state.importing) return;
+  state.importing = true;
+  updateControls();
+  message("page-message");
+  try {
+    if (file.size > 1024 * 1024) throw new Error("CSV 文件不能超过 1 MiB。");
+    const namedUid = /^bilibili_(\d+)_history\.csv$/i.exec(file.name)?.[1];
+    if (namedUid && namedUid !== uid) throw new Error(`这个文件属于 UID ${namedUid}，请先切换到对应的 UP 主。`);
+    const csv = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    const result = await bridge.apiPost("import-history", { uid, csv });
+    await refreshStatus();
+    const note = result.outside_retention
+      ? `其中 ${count(result.outside_retention)} 条超出当前保留期，仍会自动清理。` : "";
+    message("page-message", `UID ${uid}：已导入 ${count(result.imported)} 条，跳过 ${count(result.skipped)} 条同一时间的记录。${note}`);
+  } catch (error) {
+    message("page-message", `导入失败，请检查 UTF-8 CSV 格式。 ${getError(error)}`, "error");
+  } finally {
+    state.importing = false;
+    updateControls();
+  }
+});
+byId("export-csv").addEventListener("click", exportCsv);
 byId("refresh").addEventListener("click", refreshStatus);
 byId("add").addEventListener("click", () => openEditor());
 byId("poll").addEventListener("click", sampleNow);

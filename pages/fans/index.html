@@ -48,6 +48,7 @@
             <button type="button" data-hours="168" aria-pressed="true" disabled>7 天</button>
             <button type="button" data-hours="720" aria-pressed="false" disabled>30 天</button>
             <button type="button" data-hours="2160" aria-pressed="false" disabled>90 天</button>
+            <button type="button" data-hours="0" aria-pressed="false" disabled>全部</button>
           </div>
         </div>
         <div id="plot" class="plot">
@@ -58,6 +59,11 @@
         <footer class="chart-footer">
           <span id="chart-summary" aria-live="polite">等待数据</span>
           <span>北京时间</span>
+          <div class="actions">
+            <button id="import-csv" type="button" disabled>导入 CSV</button>
+            <input id="import-file" type="file" accept=".csv,text/csv" hidden>
+            <button id="export-csv" type="button" disabled>导出 CSV</button>
+          </div>
         </footer>
       </section>
 

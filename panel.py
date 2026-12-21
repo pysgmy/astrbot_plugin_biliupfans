@@ -65,6 +65,23 @@ class Panel:
         return service.history(uid, hours)
 
     @staticmethod
+    async def export_history(service):
+        query = request.query
+        try:
+            hours = int(query.get("hours", "168"))
+            until = query.get("until")
+            until = None if until is None else int(until)
+            at, sample_id = query.get("after_at"), query.get("after_id")
+            after = None if at is None and sample_id is None else (int(at), int(sample_id))
+        except (ValueError, TypeError):
+            raise ValueError("导出参数必须是整数。") from None
+        return service.export_history(query.get("uid", ""), hours, until, after)
+
+    @staticmethod
+    async def import_history(service, payload):
+        return service.import_history(payload.get("uid"), payload.get("csv"))
+
+    @staticmethod
     async def save(service, payload):
         return service.save_subscription(payload)
 
@@ -88,6 +105,8 @@ def register_panel(context, service) -> Panel:
     routes = (
         ("status", "GET", panel.status, "查看监测状态与订阅"),
         ("history", "GET", panel.history, "查询粉丝数趋势"),
+        ("export-history", "GET", panel.export_history, "导出粉丝数采样"),
+        ("import-history", "POST", panel.import_history, "导入粉丝数采样"),
         ("save", "POST", panel.save, "保存订阅"),
         ("remove", "POST", panel.remove, "删除订阅"),
         ("poll", "POST", panel.poll, "立即采样"),

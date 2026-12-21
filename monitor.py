@@ -1,6 +1,8 @@
 """Poll Bilibili once per due UID and deliver durable notifications per subscription."""
 
 import asyncio
+import csv
+import io
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -90,8 +92,73 @@ class Monitor:
 
     def history(self, uid, hours):
         uid = valid_uid(uid)
-        hours = bounded_int(hours, 1, 2160, "查询时长")
-        return {"uid": uid, "points": self.store.history(uid, int(time()) - hours * 3600)}
+        hours = bounded_int(hours, 0, 2160, "查询时长")
+        since = None if hours == 0 else int(time()) - hours * 3600
+        return {"uid": uid, "points": self.store.history(uid, since)}
+
+    def export_history(self, uid, hours, until=None, after=None):
+        uid = valid_uid(uid)
+        hours = bounded_int(hours, 0, 2160, "查询时长")
+        now = int(time())
+        until = now if until is None else bounded_int(until, 0, now, "导出截止时间")
+        if after is not None:
+            bounded_int(after[0], 0, until, "采样时间")
+            bounded_int(after[1], 1, 2**63 - 1, "采样编号")
+        since = None if hours == 0 else until - hours * 3600
+        return {"until": until, **self.store.export_samples(uid, since, until, after)}
+
+    def import_history(self, uid, content):
+        uid = valid_uid(uid)
+        if not self.store.has_subscription(uid):
+            raise LookupError("请先订阅此 UP 主再导入历史。")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > 1024 * 1024:
+            raise ValueError("CSV 文件不能超过 1 MiB。")
+        now = int(time())
+        records = []
+        reader = csv.reader(io.StringIO(content.lstrip("\ufeff"), newline=""), strict=True)
+        try:
+            header = [field.strip().lower() for field in next(reader, [])]
+            date_cols = {"北京时间", "采样时间", "时间", "日期", "timestamp", "sampled_at", "time", "date", "datetime", "at"}
+            count_cols = {"粉丝", "粉丝数", "粉丝数量", "fans", "followers", "fans_count", "follower_count", "count"}
+            date_indices = [i for i, field in enumerate(header) if field in date_cols]
+            count_indices = [i for i, field in enumerate(header) if field in count_cols]
+            uid_indices = [i for i, field in enumerate(header) if field in {"uid", "b站uid"}]
+            if len(date_indices) != 1 or len(count_indices) != 1 or len(uid_indices) > 1:
+                raise ValueError("CSV 需要各有一列采样时间和粉丝数，例如「北京时间,粉丝数」。")
+            for row in reader:
+                if not row or not any(field.strip() for field in row):
+                    continue
+                if len(records) >= 50000:
+                    raise ValueError("每次最多导入 50000 条采样。")
+                try:
+                    if len(row) != len(header):
+                        raise ValueError()
+                    if uid_indices and valid_uid(row[uid_indices[0]].strip()) != uid:
+                        raise ValueError()
+                    stamp = row[date_indices[0]].strip()
+                    if re.fullmatch(r"[0-9]{10}|[0-9]{13}", stamp):
+                        at = int(stamp) // (1000 if len(stamp) == 13 else 1)
+                    else:
+                        stamp = stamp.replace("/", "-")
+                        dt = datetime.fromisoformat(stamp)
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=BEIJING_TIME)
+                        at = int(dt.timestamp())
+                    fans = row[count_indices[0]].strip()
+                    if not re.fullmatch(r"[0-9]{1,19}", fans):
+                        raise ValueError()
+                    count = int(fans)
+                    if not 0 <= at <= now or count > 2**53 - 1:
+                        raise ValueError()
+                except (ValueError, OverflowError, OSError):
+                    raise ValueError(f"CSV 第 {reader.line_num} 行的时间、粉丝数或 UID 无效。") from None
+                records.append((at, count))
+        except csv.Error:
+            raise ValueError(f"CSV 第 {reader.line_num} 行格式无效。") from None
+        if not records:
+            raise ValueError("CSV 未包含可导入的采样记录。")
+        cutoff = now - self.history_days * 86400 if self.history_days else None
+        return self.store.import_samples(uid, records, cutoff)
 
     def save_subscription(self, payload):
         sub_id = sub_id_value(payload["id"]) if "id" in payload else None
