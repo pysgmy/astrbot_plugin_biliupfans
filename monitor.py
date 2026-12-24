@@ -175,9 +175,17 @@ class Monitor:
         unchanged, enabled = payload.get("notify_unchanged", False), payload.get("enabled", True)
         if type(unchanged) is not bool or type(enabled) is not bool:
             raise ValueError("订阅开关必须为布尔值")
+        old = self.store.subscription(sub_id) if sub_id is not None else None
+        mode = payload.get("push_mode", old["push_mode"] if old else "realtime")
+        if not isinstance(mode, str) or mode not in {"realtime", "digest", "silent"}:
+            raise ValueError("推送方式无效")
+        digest_time = payload.get("digest_time", old["digest_time"] if old else "21:00")
+        if not isinstance(digest_time, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", digest_time):
+            raise ValueError("摘要时间须为北京时间 HH:MM（00:00 至 23:59）")
         try:
             sub_id = self.store.save(
-                sub_id, uid, label.strip(), destination, interval, unchanged, enabled, int(time())
+                sub_id, uid, label.strip(), destination, interval, unchanged, enabled, int(time()),
+                mode, digest_time
             )
         except sqlite3.IntegrityError as exc:
             if exc.sqlite_errorname != "SQLITE_CONSTRAINT_UNIQUE":
@@ -287,11 +295,15 @@ class Monitor:
 
     async def _send_step(self):
         async with self.send_lock:
+            now = int(time())
+            self.store.queue_digests(now)
+            digest_at = self.store.next_digest()
+            until_digest = 60 if digest_at is None else max(0, digest_at - now)
             job = self.store.next_delivery()
             if job is None:
-                return 60
-            if job["next_attempt"] > int(time()):
-                return min(60, job["next_attempt"] - int(time()) + 1)
+                return min(60, until_digest)
+            if job["next_attempt"] > now:
+                return min(60, until_digest, job["next_attempt"] - now)
             await self._pace_delivery()
             # The user may have paused, deleted or moved the subscription while waiting.
             job = self.store.next_delivery()
@@ -307,6 +319,22 @@ class Monitor:
                 f"上次 {job['previous']:,} 人\n"
                 f"采样时间 {sample_time}（北京时间）"
             )
+            if job["kind"] == "digest":
+                start = datetime.fromtimestamp(job["previous_at"], BEIJING_TIME).strftime("%m-%d %H:%M")
+                rate = f"{delta / job['previous'] * 100:+.2f}%" if job["previous"] else "不适用（基线为 0）"
+                message = (
+                    f"【粉丝监测 · 每日摘要】{label}\n"
+                    f"当前 {job['count']:,} 人 · 净变化 {change}\n"
+                    f"较基线 {job['previous']:,} 人 · 增长率 {rate}\n"
+                    f"采样区间 {start} 至 {sample_time}（北京时间）"
+                )
+                if job["previous_at"] == job["at"]:
+                    message = (
+                        f"【粉丝监测 · 每日摘要】{label}\n"
+                        f"当前 {job['count']:,} 人\n"
+                        f"首次采样，暂无增长对比\n"
+                        f"采样时间 {sample_time}（北京时间）"
+                    )
             error = None
             try:
                 await self.qq.send(self.store.destination(job["destination"]), message)

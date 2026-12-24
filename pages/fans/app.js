@@ -148,13 +148,17 @@ function renderSubscription(sub, destinationLabel) {
   destination.dataset.label = "推送会话";
   destination.title = sub.destination;
   const interval = element("td", `${sub.interval_minutes} 分钟`);
-  interval.dataset.label = "采样间隔";
+  interval.dataset.label = "采样 / 推送";
+  const modeLabel = sub.push_mode === "digest" ? `每日 ${sub.digest_time} 摘要`
+    : sub.push_mode === "silent" ? "仅采样" : "实时推送";
+  interval.append(element("span", modeLabel, "row-detail"));
 
   const status = element("td");
   status.dataset.label = "状态";
   const badge = element("span", sub.enabled ? "已启用" : "已暂停", "badge");
   badge.dataset.tone = sub.enabled ? "positive" : "muted";
   status.append(badge);
+  if (sub.digest_next_at && sub.enabled) status.append(element("span", `下次摘要 ${date(sub.digest_next_at)}`, "row-detail"));
   if (sub.last_sent_at) status.append(element("span", `上次推送 ${date(sub.last_sent_at)}`, "row-detail"));
   if (sub.pending) status.append(element("span", `待推送 ${sub.pending} 条`, "row-detail"));
   if (sub.last_error) {
@@ -296,6 +300,18 @@ async function sampleNow() {
   }
 }
 
+function updatePushFields() {
+  const mode = byId("push-mode").value;
+  byId("digest-time-field").hidden = mode !== "digest";
+  byId("digest-time").disabled = mode !== "digest";
+  byId("notify-field").hidden = mode !== "realtime";
+  byId("notify").disabled = mode !== "realtime";
+  byId("push-hint").textContent = mode === "digest"
+    ? "每日按北京时间发送摘要，包含最新粉丝数、净变化与增长率；没有新采样时跳过。"
+    : mode === "silent" ? "继续记录粉丝历史，不自动发送 QQ 消息。"
+    : "采样按所选间隔持续进行，实时通知按粉丝变化发送。";
+}
+
 function openEditor(subscription = null) {
   state.editId = subscription?.id ?? null;
   const known = state.status.destinations;
@@ -305,7 +321,10 @@ function openEditor(subscription = null) {
   byId("uid").value = subscription?.uid || "";
   byId("label").value = subscription?.label || "";
   byId("interval").value = subscription?.interval_minutes ?? state.status.default_interval_minutes ?? 60;
+  byId("push-mode").value = subscription?.push_mode ?? "realtime";
+  byId("digest-time").value = subscription?.digest_time ?? "21:00";
   byId("notify").checked = Boolean(subscription?.notify_unchanged);
+  updatePushFields();
   byId("enabled").checked = subscription?.enabled ?? true;
   const select = byId("destinations");
   const placeholder = new Option(known.length ? "选择已登记的 QQ 会话" : "暂无已登记的 QQ 会话", "");
@@ -324,7 +343,9 @@ function editPayload() {
     label: values.get("label").trim(),
     destination: values.get("destination"),
     interval_minutes: Number(values.get("interval_minutes")),
-    notify_unchanged: values.has("notify_unchanged"),
+    push_mode: values.get("push_mode"),
+    digest_time: byId("digest-time").value || "21:00",
+    notify_unchanged: byId("notify").checked,
     enabled: values.has("enabled"),
   };
   if (state.editId !== null) payload.id = state.editId;
@@ -355,8 +376,8 @@ async function saveSubscription(event) {
 }
 
 function subscriptionPayload(sub) {
-  const { id, uid, label, destination, interval_minutes, notify_unchanged, enabled } = sub;
-  return { id, uid, label, destination, interval_minutes, notify_unchanged, enabled };
+  const { id, uid, label, destination, interval_minutes, notify_unchanged, enabled, push_mode, digest_time } = sub;
+  return { id, uid, label, destination, interval_minutes, notify_unchanged, enabled, push_mode, digest_time };
 }
 
 async function toggleSubscription(sub, button) {
@@ -647,6 +668,7 @@ byId("refresh").addEventListener("click", refreshStatus);
 byId("add").addEventListener("click", () => openEditor());
 byId("poll").addEventListener("click", sampleNow);
 creator.addEventListener("change", () => selectCreator(creator.value));
+byId("push-mode").addEventListener("change", updatePushFields);
 editForm.addEventListener("submit", saveSubscription);
 byId("confirm-form").addEventListener("submit", submitConfirmation);
 for (const button of ranges) {

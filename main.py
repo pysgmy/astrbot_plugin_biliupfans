@@ -170,7 +170,9 @@ class UpFansDashboard(Star):
                 state = "监测中" if sub["enabled"] else "已暂停"
                 title = f"{sub['label']} " if sub["label"] else ""
                 stat = f"{count:,} 人" if count is not None else "等待采样"
-                lines.append(f"{title}UID {sub['uid']} · {state} · {stat}")
+                mode = {"realtime": "实时推送", "silent": "仅采样",
+                        "digest": f"每日 {sub['digest_time']} 摘要"}[sub["push_mode"]]
+                lines.append(f"{title}UID {sub['uid']} · {state} · {stat} · {mode}")
             if len(rows) > 20:
                 lines.append(f"共 {len(rows)} 条，完整列表请打开粉丝监测页面。")
             reply = "\n".join(lines) if rows else "当前 QQ 会话暂无订阅"

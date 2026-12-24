@@ -96,7 +96,7 @@
       </div>
       <div class="table-wrap" id="subscription-wrap" hidden>
         <table>
-          <thead><tr><th scope="col">UP 主</th><th scope="col">推送会话</th><th scope="col">采样间隔</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">UP 主</th><th scope="col">推送会话</th><th scope="col">采样 / 推送</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
           <tbody id="subscriptions"></tbody>
         </table>
       </div>
@@ -124,7 +124,18 @@
         <label>采样间隔（分钟）
           <input id="interval" name="interval_minutes" type="number" min="1" max="10080" step="1" value="60" required>
         </label>
-        <label class="checkbox"><input id="notify" name="notify_unchanged" type="checkbox"> 粉丝数未变化时也推送</label>
+        <label>推送方式
+          <select id="push-mode" name="push_mode">
+            <option value="realtime">实时推送</option>
+            <option value="digest">每日定时摘要</option>
+            <option value="silent">仅采样，不推送</option>
+          </select>
+        </label>
+        <label id="digest-time-field" hidden>每日摘要时间（北京时间）
+          <input id="digest-time" name="digest_time" type="time" value="21:00" step="60" required>
+        </label>
+        <label id="notify-field" class="checkbox"><input id="notify" name="notify_unchanged" type="checkbox"> 粉丝数未变化时也推送</label>
+        <p id="push-hint" class="field-note">采样按所选间隔持续进行，实时通知按粉丝变化发送。</p>
         <label class="checkbox"><input id="enabled" name="enabled" type="checkbox" checked> 启用此订阅</label>
       </div>
       <p class="message" id="edit-message" role="alert" hidden></p>

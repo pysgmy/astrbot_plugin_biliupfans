@@ -2,6 +2,20 @@
 
 import sqlite3
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
+
+
+BEIJING_TIME = timezone(timedelta(hours=8))
+
+
+def next_digest_time(now, hhmm):
+    """Return the next daily Beijing-time slot strictly after now."""
+    hour, minute = map(int, hhmm.split(":"))
+    local = datetime.fromtimestamp(now, BEIJING_TIME)
+    slot = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if slot.timestamp() <= now:
+        slot += timedelta(days=1)
+    return int(slot.timestamp())
 
 
 class Store:
@@ -58,6 +72,28 @@ class Store:
             );
             CREATE INDEX IF NOT EXISTS outbox_subscription ON outbox(subscription_id, id);
         """)
+        # Additive migration preserves existing subscriptions, samples and queued pushes.
+        with self.db:
+            columns = {
+                "subscriptions": {
+                    "push_mode": "TEXT NOT NULL DEFAULT 'realtime'",
+                    "digest_time": "TEXT NOT NULL DEFAULT '21:00'",
+                    "digest_next_at": "INTEGER",
+                    "digest_baseline": "INTEGER",
+                    "digest_baseline_at": "INTEGER",
+                    "digest_has_report": "INTEGER NOT NULL DEFAULT 0",
+                    "last_sample_at": "INTEGER",
+                },
+                "outbox": {
+                    "kind": "TEXT NOT NULL DEFAULT 'realtime'",
+                    "previous_at": "INTEGER",
+                },
+            }
+            for table, additions in columns.items():
+                existing = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+                for name, definition in additions.items():
+                    if name not in existing:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def close(self):
         self.db.close()
@@ -78,7 +114,9 @@ class Store:
                 """, (umo,))
                 self.db.execute("""
                     UPDATE subscriptions SET enabled=0, next_at=NULL, baseline=NULL,
-                        delivery_error=NULL, last_sent_at=NULL WHERE destination=?
+                        delivery_error=NULL, last_sent_at=NULL, last_sample_at=NULL,
+                        digest_next_at=NULL, digest_baseline=NULL, digest_baseline_at=NULL, digest_has_report=0
+                        WHERE destination=?
                 """, (umo,))
 
     def destination(self, umo):
@@ -97,6 +135,7 @@ class Store:
         rows = self.db.execute("""
             SELECT s.id, s.uid, s.label, s.destination, s.interval_minutes,
                 s.notify_unchanged, s.enabled, s.next_at, s.last_sent_at,
+                s.push_mode, s.digest_time, s.digest_next_at,
                 sample.count AS latest_count, sample.at AS latest_at,
                 sampling_state.error AS sampling_error, s.delivery_error,
                 (SELECT COUNT(*) FROM outbox WHERE subscription_id=s.id) AS pending
@@ -125,38 +164,51 @@ class Store:
             raise LookupError("该订阅已不存在")
         return row
 
-    def save(self, sub_id, uid, label, destination, interval, unchanged, enabled, now):
+    def save(self, sub_id, uid, label, destination, interval, unchanged, enabled, now,
+             push_mode="realtime", digest_time="21:00"):
         next_at = now if enabled else None
+        digest_next = next_digest_time(now, digest_time) if enabled and push_mode == "digest" else None
         with self.db:
             if sub_id is None:
                 cursor = self.db.execute("""
                     INSERT INTO subscriptions (
                         uid, label, destination, interval_minutes,
-                        notify_unchanged, enabled, next_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (uid, label, destination, interval, unchanged, enabled, next_at))
+                        notify_unchanged, enabled, next_at, push_mode, digest_time, digest_next_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (uid, label, destination, interval, unchanged, enabled, next_at,
+                      push_mode, digest_time, digest_next))
                 return cursor.lastrowid
 
             old = self.subscription(sub_id)
             reset = (old["uid"], old["destination"]) != (uid, destination)
-            restart = reset or bool(old["enabled"]) != enabled
+            mode_changed = old["push_mode"] != push_mode
+            time_changed = push_mode == "digest" and old["digest_time"] != digest_time
+            restart = reset or bool(old["enabled"]) != enabled or mode_changed
             reschedule = restart or old["interval_minutes"] != interval
             if not reschedule:
                 next_at = old["next_at"]
+            if not restart and not time_changed:
+                digest_next = old["digest_next_at"]
             self.db.execute("""
                 UPDATE subscriptions SET uid=?, label=?, destination=?, interval_minutes=?,
                     notify_unchanged=?, enabled=?, next_at=?, baseline=?,
-                    delivery_error=?, last_sent_at=? WHERE id=?
+                    delivery_error=?, last_sent_at=?, push_mode=?, digest_time=?, digest_next_at=?,
+                    digest_baseline=?, digest_baseline_at=?, last_sample_at=?, digest_has_report=? WHERE id=?
             """, (
                 uid, label, destination, interval, unchanged, enabled, next_at,
                 None if restart else old["baseline"],
                 None if restart else old["delivery_error"],
                 None if reset else old["last_sent_at"],
+                push_mode, digest_time, digest_next,
+                None if restart else old["digest_baseline"],
+                None if restart else old["digest_baseline_at"],
+                None if restart else old["last_sample_at"],
+                0 if restart else old["digest_has_report"],
                 sub_id,
             ))
             if restart:
                 self.db.execute("DELETE FROM outbox WHERE subscription_id=?", (sub_id,))
-            elif old["notify_unchanged"] and not unchanged:
+            elif push_mode == "realtime" and old["notify_unchanged"] and not unchanged:
                 self.db.execute("""
                     DELETE FROM outbox WHERE subscription_id=? AND previous=count
                 """, (sub_id,))
@@ -187,20 +239,24 @@ class Store:
                 return
 
             due = self.db.execute("""
-                SELECT id, baseline, interval_minutes, notify_unchanged
+                SELECT id, baseline, interval_minutes, notify_unchanged, push_mode
                 FROM subscriptions WHERE uid=? AND enabled=1 AND next_at<=?
                 ORDER BY id
             """, (uid, at)).fetchall()
             for sub in due:
                 previous = sub["baseline"]
-                if previous is not None and (previous != count or sub["notify_unchanged"]):
+                if (sub["push_mode"] == "realtime" and previous is not None
+                        and (previous != count or sub["notify_unchanged"])):
                     self.db.execute("""
                         INSERT INTO outbox (subscription_id, at, previous, count, next_attempt)
                         VALUES (?, ?, ?, ?, ?)
                     """, (sub["id"], at, previous, count, at))
                 self.db.execute("""
-                    UPDATE subscriptions SET baseline=?, next_at=? WHERE id=?
-                """, (count, at + sub["interval_minutes"] * 60, sub["id"]))
+                    UPDATE subscriptions SET baseline=?, next_at=?, last_sample_at=?,
+                        digest_baseline=CASE WHEN push_mode='digest' THEN COALESCE(digest_baseline, ?) ELSE NULL END,
+                        digest_baseline_at=CASE WHEN push_mode='digest' THEN COALESCE(digest_baseline_at, ?) ELSE NULL END
+                    WHERE id=?
+                """, (count, at + sub["interval_minutes"] * 60, at, count, at, sub["id"]))
 
     def sample_failed(self, uid, at, error, scheduled):
         with self.db:
@@ -271,6 +327,38 @@ class Store:
                 if cutoff is not None and at < cutoff:
                     expired += result.rowcount
         return {"imported": imported, "skipped": len(records) - imported, "outside_retention": expired}
+
+    def next_digest(self):
+        return self.db.execute("""
+            SELECT MIN(digest_next_at) FROM subscriptions
+            WHERE enabled=1 AND push_mode='digest'
+        """).fetchone()[0]
+
+    def queue_digests(self, now):
+        """Persist one summary per due subscription, coalescing missed daily slots."""
+        with self.db:
+            due = self.db.execute("""
+                SELECT * FROM subscriptions WHERE enabled=1 AND push_mode='digest'
+                  AND digest_next_at<=? ORDER BY digest_next_at, id
+            """, (now,)).fetchall()
+            for sub in due:
+                previous, previous_at = sub["digest_baseline"], sub["digest_baseline_at"]
+                count, at = sub["baseline"], sub["last_sample_at"]
+                # No fabricated points or live-notification side effects from imported history.
+                if previous is not None and count is not None and at is not None:
+                    # The first report may contain just one sample; skip stale repeats thereafter.
+                    if at > previous_at or not sub["digest_has_report"]:
+                        self.db.execute("""
+                            INSERT INTO outbox (subscription_id, at, previous, count, next_attempt,
+                                                kind, previous_at)
+                            VALUES (?, ?, ?, ?, ?, 'digest', ?)
+                        """, (sub["id"], at, previous, count, now, previous_at))
+                        self.db.execute("""
+                            UPDATE subscriptions SET digest_baseline=?, digest_baseline_at=?, digest_has_report=1 WHERE id=?
+                        """, (count, at, sub["id"]))
+                self.db.execute("""
+                    UPDATE subscriptions SET digest_next_at=? WHERE id=?
+                """, (next_digest_time(now, sub["digest_time"]), sub["id"]))
 
     def next_delivery(self):
         return self.db.execute("""
