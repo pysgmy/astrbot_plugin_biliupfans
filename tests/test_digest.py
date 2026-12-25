@@ -1,7 +1,5 @@
 """Offline regression tests for independent scheduled notifications."""
 import asyncio
-import importlib.util
-import logging
 import sqlite3
 import sys
 import tempfile
@@ -9,7 +7,7 @@ import types
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 pkg = types.ModuleType("plugin_under_test")
@@ -49,7 +47,8 @@ class DigestTests(unittest.TestCase):
         for dest in ("group1", "group2", "group3"):
             self.store.remember(dest, dest, "group", dest, "app")
         self.qq = Sender()
-        self.monitor = Monitor(self.store, None, self.qq, logging.getLogger("test"))
+        self.diagnostic_sink = Mock(spec=["warning", "exception"])
+        self.monitor = Monitor(self.store, None, self.qq, self.diagnostic_sink)
         self.start = stamp(25, 8)
 
     def tearDown(self):
@@ -138,6 +137,7 @@ class DigestTests(unittest.TestCase):
         with patch("plugin_under_test.monitor.time", return_value=now), patch("plugin_under_test.monitor.DELIVERY_GAP", 0):
             asyncio.run(self.monitor._send_step())
         self.assertEqual(self.jobs()[0]["attempts"], 1)
+        self.diagnostic_sink.warning.assert_called_once()
         self.qq.fail = False
         with patch("plugin_under_test.monitor.time", return_value=now+61), patch("plugin_under_test.monitor.DELIVERY_GAP", 0):
             asyncio.run(self.monitor._send_step())
